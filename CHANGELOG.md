@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Removed support for Python 3.9 (endo-of-life)
+
 ## [0.3.1] - 2026-12-08
 
 ### Added
