@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.1] - 2026-12-08
+
+### Added
+- Support for `bits` data type encoding/decoding
+
+### Changed
+- SID files now use the `ietf-sid-file-extension@2026-11-12` format
+  - The `sid-extensions` header flag indicates whether items have extensions
+  - The top-level `key-mapping` is removed.
+  - Items use `type` for types, or `keys` for list key SIDs.
+- Legacy extended .sid file format is deprecated.
+- Enum and bits encoding now follows RFC 9254 Sections 6.6 and 6.7
+
 ## [0.3.0] - 2026-04-29
 
 ### Added
