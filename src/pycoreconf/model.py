@@ -334,10 +334,10 @@ class CORECONFModel(ModelSID):
 
         if isinstance(leaf, cbor.CBORTag):
             # Decoding (i.e. not to_cbor):
-            if leaf.tag == BITS_CBOR_TAG_VALUE:
-                return str(leaf.value)
-            if leaf.tag == ENUMERATION_CBOR_TAG_VALUE:
-                return dtype[str(leaf.value)]
+            if leaf.tag == BITS_CBOR_TAG_VALUE: # RFC 9254 Section 6.7: already the bit names
+                return leaf.value
+            if leaf.tag == ENUMERATION_CBOR_TAG_VALUE: # RFC 9254 Section 6.6: already the enum name
+                return leaf.value
             if leaf.tag == IDENTITYREF_CBOR_TAG_VALUE:
                 return self.ids[leaf.value]
             if leaf.tag == INSTANCE_IDENTIFIER_CBOR_TAG_VALUE:
@@ -383,7 +383,7 @@ class CORECONFModel(ModelSID):
                 return str(leaf)
             elif dtype == "identityref": # sid <-> 'module:identity'
                 return self.sids[leaf] if to_cbor else self.ids[leaf]
-            elif dtype == "bits":
+            elif dtype == "bits": # XXX: legacy/DEPRECATED
                 _logger.debug("Handling bits type as hex string")
                 # For bits type, convert bytes to hex string when decoding
                 if not to_cbor and isinstance(leaf, bytes):
@@ -394,10 +394,26 @@ class CORECONFModel(ModelSID):
                 _logger.warning("Data type %s not yet handled; returning value as-is.", dtype)
                 return leaf
 
-        elif type(dtype) is dict: # enumeration ({"value":"name"})
-            if to_cbor: # inverse dict, w value as int
-                dtype = {v: int(k) for k, v in dtype.items()}
-            return dtype[str(leaf)]
+        elif type(dtype) is dict: # enum or bits ( {"type":"enumeration/bits", "values": {0: "name"}} )
+            values = dtype["values"] # {value/position: name}
+
+            if dtype["type"] == "enumeration":
+                if to_cbor: # "name" -> value (inverse dict)
+                    names = {name: value for value, name in values.items()}
+                    return names[leaf]
+                else: # value -> "name"
+                    return values[leaf]
+
+            elif dtype["type"] == "bits":
+                # RFC 9254 Section 6.7: byte string, where bit position N is
+                # bit (N % 8) of byte (N // 8), least significant bit first.
+                if to_cbor: # "name1 name2" -> byte string
+                    positions = {name: pos for pos, name in values.items()}
+                    n = sum(1 << positions[name] for name in leaf.split())
+                    return n.to_bytes((n.bit_length() + 7) // 8, "little")
+                else: # byte string -> "name1 name2" (ordered by position)
+                    n = int.from_bytes(leaf, "little")
+                    return " ".join(name for pos, name in sorted(values.items()) if n >> pos & 1)
 
         elif type(dtype) is list: # union
             _logger.debug("Resolving union type (to_cbor=%s, value=%r, candidates=%s)", to_cbor, leaf, dtype)
@@ -410,12 +426,16 @@ class CORECONFModel(ModelSID):
                     if to_cbor:
                         if sub_dtype == "identityref":
                             return cbor.CBORTag(IDENTITYREF_CBOR_TAG_VALUE, val)
-                        elif sub_dtype == "bits":
-                            return cbor.CBORTag(BITS_CBOR_TAG_VALUE, val)
                         elif sub_dtype == "instance-identifier":
                             return cbor.CBORTag(INSTANCE_IDENTIFIER_CBOR_TAG_VALUE, val)
-                        elif isinstance(sub_dtype, dict): # enumeration
-                            return cbor.CBORTag(ENUMERATION_CBOR_TAG_VALUE, val)
+                        elif isinstance(sub_dtype, dict): # enumeration or bits
+                            # RFC 9254 Sections 6.6, 6.7: inside a union, enumeration and bits
+                            # are tagged text strings with the name(s), not the int/byte string.
+                            # (val is only used above to check that the name(s) are valid.)
+                            if sub_dtype["type"] == "enumeration":
+                                return cbor.CBORTag(ENUMERATION_CBOR_TAG_VALUE, leaf)
+                            elif sub_dtype["type"] == "bits":
+                                return cbor.CBORTag(BITS_CBOR_TAG_VALUE, leaf)
 
                     return val
 

@@ -92,21 +92,42 @@ class ModelSID:
         """
         Convert an "ietf-sid-file-extension:type" value into the internal
         type representation used by the model:
-            - "uint8"                 for a plain type
-            - {"0": "name", ...}      for an enumeration
-            - [type, type, ...]       for a union (one entry per member type)
+            - "uint8"                                         for a plain type
+            - {"type": "enumeration", "values": {0: "name"}}  for an enumeration
+            - {"type": "bits", "values": {0: "name"}}         for bits (position: name)
+            - [type, type, ...]                               for a union (one entry per member type)
         """
 
         def convert(t):
             if t["base-type"] == "enumeration":
-                return {str(e["enum-value"]): e["enum-name"] for e in t["enumerate"]}
+                values = {e["enum-value"]: e["enum-name"] for e in t["enumerate"]}
+                return {"type": "enumeration", "values": values}
             if t["base-type"] == "bits":
-                return "bits" # bit names are ignored for now (bits not fully supported in model.py)
-                # return {str(b["bit-position"]): b["bit-name"] for b in t["bits"]}
+                values = {b["bit-position"]: b["bit-name"] for b in t["bits"]}
+                return {"type": "bits", "values": values}
             return t["base-type"]
 
         types = [convert(t) for t in ext_type]
         return types[0] if len(types) == 1 else types
+
+    @staticmethod
+    def _parse_legacy_type(legacy_type):
+        """
+        Convert a legacy plain "type" value into the internal type representation
+        (see _parse_ext_type). The legacy format stored:
+            - "uint8"                 for a plain type (bits included, without names)
+            - {"0": "name", ...}      for an enumeration
+            - [type, type, ...]       for a union
+        """
+
+        if isinstance(legacy_type, dict): # enumeration
+            values = {int(k): v for k, v in legacy_type.items()}
+            return {"type": "enumeration", "values": values}
+        if isinstance(legacy_type, list): # union
+            return [ModelSID._parse_legacy_type(t) for t in legacy_type]
+        if legacy_type == "bits": # bit names are not available in the legacy format
+            return {"type": "bits", "values": {}}
+        return legacy_type
 
     def _collect_sid_data(self) -> tuple:
         """
@@ -150,7 +171,7 @@ class ModelSID:
                 if self.EXT_TYPE in item:
                     types[identifier] = self._parse_ext_type(item[self.EXT_TYPE])
                 elif "type" in item: # legacy
-                    types[identifier] = item["type"]
+                    types[identifier] = self._parse_legacy_type(item["type"])
 
                 # Save the list keys
                 if self.EXT_KEYS in item:
